@@ -10,7 +10,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     {include-group = "test"},
-    "homeassistant==2026.3.0",
+    "homeassistant==2026.7.0",
 ]
 test = [
     "pytest==9.0.3",
