@@ -17,7 +17,8 @@
     - [Installation via HACS (recommended)](#installation-via-hacs-recommended)
   - [Automations](#automations)
     - [Send notification when the tank is empty](#send-notification-when-the-tank-is-empty)
-  - [Send notification whe the tank has been refill](#send-notification-whe-the-tank-has-been-refill)
+    - [Send notification whe the tank has been refill](#send-notification-whe-the-tank-has-been-refill)
+    - [Cleaning reminder after N ignitions](#cleaning-reminder-after-n-ignitions)
   - [Tested device](#tested-device)
   - [External dependencies](#external-dependencies)
   - [Thanks](#thanks)
@@ -228,7 +229,7 @@ mode: single
 
 ```
 
-## Send notification whe the tank has been refill
+### Send notification whe the tank has been refill
 
 ```yaml
 alias: Tank full
@@ -246,6 +247,222 @@ actions:
       title: 🔥 Pellet stove 🔥
 mode: single
 ```
+
+### Cleaning reminder after N ignitions
+
+Pellet stoves need their burn pot cleaned every few ignitions. The integration exposes a "Power ons" sensor that counts every ignition, so Home Assistant can remind you when it's time and reset the count once you've done it.
+
+How it works:
+
+1. Each ignition bumps the stove's "Power ons" counter.
+2. A template sensor computes ignitions since the last cleaning.
+3. When that number reaches your threshold, every phone you list gets a notification with a "Nettoyé ✅" (cleaned) button.
+4. Pressing that button, or a button on your dashboard, stores the current counter as the new starting point. The count goes back to 0.
+
+If you ignore the reminder, it comes back at each ignition with the updated count until you confirm. The stove itself is never touched.
+
+The entity names and notification texts below are in French because that's how I run it at home. Rename them freely, just keep the entity IDs consistent across the sensor, the automation and the cards.
+
+#### What you need
+
+- This integration, with the "Power ons" sensor enabled. Find its entity ID under Settings > Devices & services > Entities, search "Power ons". Below it is `sensor.power_ons`. Replace it if yours differs.
+- The Home Assistant Companion app on each phone that should get the reminder. Each phone has a notify action named `notify.mobile_app_<device_name>`. Check Developer tools > Actions to find yours.
+- Mushroom cards (HACS) for the dashboard part. Optional.
+
+#### 1. Create the helpers
+
+Settings > Devices & services > Helpers > Create helper.
+
+| Type | Name | Settings |
+|---|---|---|
+| Number | `Pellet allumages dernier nettoyage` | Min 0, max 1000000, step 1, display mode "Input field" |
+| Number | `Pellet seuil nettoyage` | Min 1, max 50, step 1, unit `allumages`, display mode "Slider" |
+| Button | `Pellet nettoyage fait` | Icon `mdi:broom` |
+
+The first number stores the ignition count at the last cleaning, the second is the reminder threshold, and the button confirms a cleaning from the dashboard.
+
+Leave "Initial value" empty on both numbers. With an initial value set, Home Assistant resets the helper to that value on every restart and you lose your count.
+
+Then set the two numbers once, from the entity dialog or Developer tools > Actions with `input_number.set_value`:
+
+- `input_number.pellet_seuil_nettoyage` to your threshold. I use 4.
+- `input_number.pellet_allumages_dernier_nettoyage` to the current value of `sensor.power_ons`, right after you clean the stove.
+
+#### 2. Create the "ignitions since cleaning" sensor
+
+Helpers > Create helper > Template > Template a sensor.
+
+- Name: `Pellet allumages depuis nettoyage`
+- State template:
+
+  ```jinja
+  {{ [ (states('sensor.power_ons') | int(0)) - (states('input_number.pellet_allumages_dernier_nettoyage') | int(0)), 0 ] | max }}
+  ```
+
+- Unit of measurement: `allumages`
+- State class: Measurement
+- Advanced options > Availability template:
+
+  ```jinja
+  {{ has_value('sensor.power_ons') and has_value('input_number.pellet_allumages_dernier_nettoyage') }}
+  ```
+
+This gives `sensor.pellet_allumages_depuis_nettoyage`. The `max` with 0 keeps it from going negative if someone types a wrong value in the helper.
+
+#### 3. Create the automation
+
+Settings > Automations > Create automation > three dots > Edit in YAML, then paste this. Replace the two `notify.mobile_app_...` actions with your own phones, and add or remove blocks to match how many phones you have.
+
+```yaml
+alias: "Pellet : rappel nettoyage"
+description: >-
+  Reminds you to clean the stove when sensor.pellet_allumages_depuis_nettoyage
+  reaches input_number.pellet_seuil_nettoyage. Confirm with the notification
+  button or input_button.pellet_nettoyage_fait.
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: sensor.pellet_allumages_depuis_nettoyage
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+    id: allumage
+  - trigger: event
+    event_type: mobile_app_notification_action
+    event_data:
+      action: PELLET_NETTOYE
+    id: confirme_notification
+  - trigger: button.pressed
+    target:
+      entity_id: input_button.pellet_nettoyage_fait
+    id: confirme_bouton
+conditions: []
+actions:
+  - choose:
+      - alias: "New ignition: remind if the threshold is reached"
+        conditions:
+          - condition: trigger
+            id: allumage
+          - condition: not
+            conditions:
+              - condition: numeric_state
+                entity_id: sensor.pellet_allumages_depuis_nettoyage
+                below: input_number.pellet_seuil_nettoyage
+        sequence:
+          - variables:
+              message: >-
+                {{ states('sensor.pellet_allumages_depuis_nettoyage') }}
+                allumages depuis le dernier nettoyage, pense à nettoyer le poêle.
+          - action: notify.mobile_app_phone_one
+            data:
+              title: "🔥 Pellet 🔥"
+              message: "{{ message }}"
+              data:
+                tag: pellet_nettoyage
+                actions:
+                  - action: PELLET_NETTOYE
+                    title: "Nettoyé ✅"
+          - action: notify.mobile_app_phone_two
+            data:
+              title: "🔥 Pellet 🔥"
+              message: "{{ message }}"
+              data:
+                tag: pellet_nettoyage
+                actions:
+                  - action: PELLET_NETTOYE
+                    title: "Nettoyé ✅"
+      - alias: "Cleaning confirmed: reset the count"
+        conditions:
+          - condition: trigger
+            id:
+              - confirme_notification
+              - confirme_bouton
+        sequence:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.pellet_allumages_dernier_nettoyage
+            data:
+              value: "{{ states('sensor.power_ons') | int(0) }}"
+          - action: notify.mobile_app_phone_one
+            data:
+              title: "🔥 Pellet 🔥"
+              message: "Nettoyage noté, merci ! Le décompte repart de zéro."
+              data:
+                tag: pellet_nettoyage
+          - action: notify.mobile_app_phone_two
+            data:
+              title: "🔥 Pellet 🔥"
+              message: "Nettoyage noté, merci ! Le décompte repart de zéro."
+              data:
+                tag: pellet_nettoyage
+```
+
+A few details worth knowing:
+
+- The automation triggers on the template sensor, not on `sensor.power_ons`. Triggering on the raw counter can run before the template sensor has updated, so the check would read the old value.
+- `not_from` and `not_to` skip changes to or from `unavailable`. The cloud connection drops now and then, and without them a reconnect would fire a reminder.
+- The numeric state condition reads "not below the threshold", which means "greater than or equal". `above` would mean strictly greater.
+- Both notifications share the `tag` `pellet_nettoyage`. The confirmation replaces the reminder on the phone instead of piling up.
+- `button.pressed` on an `input_button` needs Home Assistant 2026.9 or later. On older versions, use a state trigger on `input_button.pellet_nettoyage_fait` instead.
+- Each trigger has its own ID, and the confirmation branch lists both. Since 2026.10 the automation editor warns when two triggers share an ID.
+- `mode: queued` so a confirmation pressed while a reminder is still being sent isn't dropped.
+
+#### 4. Dashboard cards (optional)
+
+Three Mushroom cards in a row. Add them to any view.
+
+```yaml
+type: horizontal-stack
+cards:
+  - type: custom:mushroom-template-card
+    entity: sensor.pellet_allumages_depuis_nettoyage
+    primary: Depuis nettoyage
+    secondary: >-
+      {{ states('sensor.pellet_allumages_depuis_nettoyage') }} /
+      {{ states('input_number.pellet_seuil_nettoyage') | int(0) }} allumages
+    icon: mdi:fire-circle
+    color: >-
+      {% set n = states('sensor.pellet_allumages_depuis_nettoyage') | int(0) %}
+      {% set s = states('input_number.pellet_seuil_nettoyage') | int(4) %}
+      {% if n >= s %}red{% elif n >= s - 1 %}orange{% else %}green{% endif %}
+    vertical: true
+    tap_action:
+      action: more-info
+  - type: custom:mushroom-template-card
+    entity: input_button.pellet_nettoyage_fait
+    primary: Nettoyage fait
+    secondary: Remettre à zéro
+    icon: mdi:broom
+    color: blue
+    vertical: true
+    tap_action:
+      action: perform-action
+      perform_action: input_button.press
+      target:
+        entity_id: input_button.pellet_nettoyage_fait
+      confirmation:
+        text: Confirmer que le poêle a été nettoyé ?
+    hold_action:
+      action: more-info
+  - type: custom:mushroom-entity-card
+    entity: input_number.pellet_seuil_nettoyage
+    name: Seuil rappel
+    icon: mdi:counter
+    icon_color: grey
+    layout: vertical
+    secondary_info: state
+    tap_action:
+      action: more-info
+```
+
+The first card shows ignitions since cleaning against the threshold. It turns green, then orange one ignition before the threshold, then red. The second card resets the count and asks for confirmation so a stray tap doesn't reset it. The third adjusts the threshold.
+
+#### Testing it
+
+Set the threshold to 1 from the "Seuil rappel" card. The next ignition sends the reminder. Press "Nettoyé ✅" on the phone and check that "Depuis nettoyage" drops to 0. Put the threshold back afterwards.
+
+#### Removing it
+
+Delete the automation, the template sensor, the three helpers and the cards. Nothing else depends on them.
 
 ## Tested device
 
