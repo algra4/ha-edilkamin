@@ -1,5 +1,6 @@
 """Tests for climate entity."""
 
+import logging
 from unittest.mock import AsyncMock, Mock
 
 from homeassistant.components.climate import (
@@ -239,6 +240,17 @@ class TestEdilkaminClimateEntity:
         climate._handle_coordinator_update()
 
         assert climate.current_temperature is None
+
+    def test_no_deprecated_temperature_api(self, mock_api, mock_coordinator, caplog):
+        """Test the entity uses no deprecated climate temperature API (issue #108)."""
+        with caplog.at_level(logging.WARNING):
+            # HA checks the members a class provides when it is created
+            entity_cls = type("Climate", (EdilkaminClimateEntity,), {})
+            climate = entity_cls(mock_api, mock_coordinator)
+            climate.async_write_ha_state = Mock()
+            climate._handle_coordinator_update()
+
+        assert "deprecated" not in caplog.text
 
 
 class TestClimateSetup:
