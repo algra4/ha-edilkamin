@@ -18,6 +18,8 @@ jobs:
             homeassistant-version: "2026.3.0"
           - python-version: "3.14"
             homeassistant-version: "2026.10.4"
+          - python-version: "3.14"
+            homeassistant-version: "2026.11.3"
 
     steps:
     - uses: actions/checkout@v7
