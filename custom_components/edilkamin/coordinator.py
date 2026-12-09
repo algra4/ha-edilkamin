@@ -1,7 +1,7 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 import logging
 
-import async_timeout
 import edilkamin
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 import jwt
@@ -18,11 +18,13 @@ class EdilkaminCoordinator(DataUpdateCoordinator):
         username: str,
         password: str,
         mac_address: str,
+        config_entry=None,
     ) -> None:
         """Initialize the coordinator."""
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=config_entry,
             name="Edilkamin coordinator",
             update_interval=timedelta(seconds=15),
         )
@@ -72,7 +74,7 @@ class EdilkaminCoordinator(DataUpdateCoordinator):
         try:
             # Note: asyncio.TimeoutError and aiohttp.ClientError are already
             # handled by the data update coordinator.
-            async with async_timeout.timeout(10):
+            async with asyncio.timeout(10):
                 self._device_info = await self.update_device_information()
                 _LOGGER.debug("Data updated successfully")
                 _LOGGER.debug(self._device_info)
@@ -209,6 +211,30 @@ class EdilkaminCoordinator(DataUpdateCoordinator):
             .get("total_counters", {})
             .get("power_ons", None)
         )
+
+    def get_working_hours(self, power: int | None = None) -> int | None:
+        """Get lifetime hours at one power level or the complete P1-P5 sum.
+
+        The API reports whole hours. Missing or malformed counters must not
+        become zero: a partial sum would look like a lifetime counter reset.
+        """
+        counters = self._device_info
+        for key in ("nvm", "total_counters"):
+            if not isinstance(counters, dict):
+                return None
+            counters = counters.get(key)
+        if not isinstance(counters, dict):
+            return None
+        if power is not None and (type(power) is not int or power not in range(1, 6)):
+            return None
+        levels = range(1, 6) if power is None else (power,)
+        total = 0
+        for level in levels:
+            value = counters.get(f"p{level}_working_time")
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                return None
+            total += value
+        return total
 
     def is_auto(self) -> bool:
         """Check if the device is in auto mode."""
