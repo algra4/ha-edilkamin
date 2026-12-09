@@ -49,6 +49,20 @@ PRESET_MODE_TO_POWER = {
     "Manual P5": 5,
 }
 
+# Home Assistant 2026.11 renamed the climate temperature attributes to native_*
+# and drops the old names in 2027.11. Write the name the running core reads.
+_NATIVE_TEMPERATURE_API = hasattr(ClimateEntity, "native_current_temperature")
+_CURRENT_TEMPERATURE_ATTR = (
+    "_attr_native_current_temperature"
+    if _NATIVE_TEMPERATURE_API
+    else "_attr_current_temperature"
+)
+_TARGET_TEMPERATURE_ATTR = (
+    "_attr_native_target_temperature"
+    if _NATIVE_TEMPERATURE_API
+    else "_attr_target_temperature"
+)
+
 
 async def async_setup_entry(hass: HomeAssistant, config_entry, async_add_devices):
     """Add sensors for passed config_entry in HA."""
@@ -62,14 +76,16 @@ async def async_setup_entry(hass: HomeAssistant, config_entry, async_add_devices
 class EdilkaminClimateEntity(CoordinatorEntity, ClimateEntity):
     """Representation of a Climate."""
 
+    # Home Assistant 2026.11+ reads the native name, older versions the other one.
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+
     def __init__(self, api: EdilkaminAsyncApi, coordinator) -> None:
         """Initialize the climate."""
         super().__init__(coordinator)
         self.api = api
 
         self._state = None
-        self._attr_current_temperature = None
-        self._attr_target_temperature = None
 
         self._attr_fan_modes = FAN_MODES_MANAGED
         self._attr_fan_mode = "1"  # default fan speed
@@ -91,11 +107,6 @@ class EdilkaminClimateEntity(CoordinatorEntity, ClimateEntity):
     def unique_id(self):
         """Return a unique_id for this entity."""
         return f"{self._mac_address}_climate"
-
-    @property
-    def temperature_unit(self):
-        """The unit of temperature measurement."""
-        return UnitOfTemperature.CELSIUS
 
     @property
     def supported_features(self):
@@ -127,9 +138,11 @@ class EdilkaminClimateEntity(CoordinatorEntity, ClimateEntity):
         """Handle updated data from the coordinator."""
         temperature = self.coordinator.get_temperature()
         if temperature is not None and temperature != 0:
-            self._attr_current_temperature = temperature
+            setattr(self, _CURRENT_TEMPERATURE_ATTR, temperature)
 
-        self._attr_target_temperature = self.coordinator.get_target_temperature()
+        setattr(
+            self, _TARGET_TEMPERATURE_ATTR, self.coordinator.get_target_temperature()
+        )
 
         fan_speed = self.coordinator.get_fan_speed()
         if fan_speed == 6:  # auto mode

@@ -14,12 +14,12 @@ jobs:
     strategy:
       matrix:
         include:
-          - python-version: "3.13"
-            homeassistant-version: "2025.5.0"
-          - python-version: "3.13"
-            homeassistant-version: "2025.9.0"
+          - python-version: "3.14"
+            homeassistant-version: "2026.3.0"
           - python-version: "3.14"
             homeassistant-version: "2026.10.4"
+          - python-version: "3.14"
+            homeassistant-version: "2026.11.3"
 
     steps:
     - uses: actions/checkout@v7
@@ -39,18 +39,17 @@ jobs:
         uv venv --python "${{ matrix.python-version }}"
         uv pip install -e . --group test "homeassistant==${{ matrix.homeassistant-version }}"
 
-    # HA 2025.9's aiodns release uses pycares APIs removed in version 5.
-    - name: Constrain pycares for Home Assistant 2025.9
-      if: matrix.homeassistant-version == '2025.9.0'
-      run: uv pip install 'pycares<5'
-
     - name: Run tests with pytest
       run: |
         .venv/bin/pytest tests/ -v --cov=custom_components --cov-report=xml --cov-report=term
 
     - name: Upload coverage to Codecov
-      if: matrix.homeassistant-version == '2026.10.4'
+      if: >-
+        matrix.homeassistant-version == '2026.10.4' &&
+        (github.event_name != 'pull_request' ||
+         github.event.pull_request.head.repo.fork == false)
       uses: codecov/codecov-action@v7
       with:
-        file: ./coverage.xml
-        fail_ci_if_error: false
+        files: ./coverage.xml
+        token: ${{ secrets.CODECOV_TOKEN }}
+        fail_ci_if_error: true

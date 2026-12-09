@@ -8,6 +8,7 @@ from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from homeassistant import loader
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
@@ -53,7 +54,9 @@ OPTIONS = {ENABLED: True, COEFFICIENTS[0]: 0.5, COEFFICIENTS[1]: 1.25}
 async def ha(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     frame.async_setup(hass)
+    loader.async_setup(hass)
     hass.config_entries = ConfigEntries(hass, {})
+    await hass.config_entries.async_initialize()
     await area_registry.async_load(hass)
     if hasattr(device_registry, "async_setup"):
         device_registry.async_setup(hass)

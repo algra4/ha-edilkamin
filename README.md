@@ -17,7 +17,8 @@
     - [Installation via HACS (recommended)](#installation-via-hacs-recommended)
   - [Automations](#automations)
     - [Send notification when the tank is empty](#send-notification-when-the-tank-is-empty)
-  - [Send notification whe the tank has been refill](#send-notification-whe-the-tank-has-been-refill)
+    - [Send notification whe the tank has been refill](#send-notification-whe-the-tank-has-been-refill)
+    - [Cleaning reminder after N ignitions](#cleaning-reminder-after-n-ignitions)
   - [Tested device](#tested-device)
   - [External dependencies](#external-dependencies)
   - [Thanks](#thanks)
@@ -76,6 +77,7 @@ The Integration creates the number of fans depending on the pellet stove
 | `Operational phase`  |  The phase of the pellet stove | Off, Ignition, On, Shutdown, Cooling, Alarm, Final cleaning, Unknown |
 | `Autonomy`  |  Time remaining before the pellet stove turns off if no pellets are added | minute |
 | `Power ons`  |  Number of times the pellet stove has been turn on | int |
+| `Daily schedule` | Today's programmed chrono slots; state is `enabled` or `disabled` | enum |
 | `P1 working hours` ... `P5 working hours` | Lifetime working time at each power level | h |
 | `Total working hours` | Sum of all five lifetime working-time counters | h |
 
@@ -90,6 +92,79 @@ The total covers P1-P5 working time, not necessarily every operating phase.
 Resettable `nvm.service_counters` are deliberately not used or exposed: they must
 not be mixed with lifetime hours, and their reset semantics need separate validation.
 
+#### Daily schedule
+
+The read-only `Daily schedule` sensor exposes the stove's programmed day for dashboards
+and templates. It reuses the existing coordinator data and does not make extra cloud
+requests or change the stove's program. If the selected weekly schedule is absent or
+malformed, or the cloud update fails, the sensor is unavailable rather than showing an
+empty/off program. Devices without chrono data therefore expose an unavailable sensor.
+
+Attributes:
+
+| Attribute | Meaning |
+| --------- | ------- |
+| `date` | Day represented, as `YYYY-MM-DD` in Home Assistant's configured time zone |
+| `timezone` | Home Assistant's configured time zone |
+| `slots` | 48 half-hour values: index 0 is 00:00–00:30, index 1 is 00:30–01:00, …, index 47 is 23:30–24:00 |
+| `periods` | Consecutive equal slots grouped as `{start, end, mode}`; local `HH:MM` times from `00:00` to `24:00` |
+| `chrono_active` | Whether the stove's chrono program is enabled |
+| `is_auto` | `true` selects `temperature_ranges`; `false` selects `power_ranges` |
+| `economy_temperature` | Programmed Economy setpoint, if reported by the stove |
+| `comfort_temperature` | Programmed Comfort setpoint, if reported by the stove |
+
+In automatic mode, slot values are `0` (off), `1` (Economy), and `2` (Comfort).
+In manual mode, values are `0` (off) and `1`–`5` (power levels). The source weekly
+arrays are ordered Monday through Sunday, with 48 values per day. Disabling chrono
+retains the programmed slots for inspection; it does not erase them. The day switches
+on the next coordinator update after local midnight (normally within 15 seconds).
+Slots represent wall-clock half-hours, so daylight-saving transition days still have
+48 entries; they are not a list of 48 unique UTC intervals. A programmed slot describes
+the requested schedule, not whether the stove is currently burning or in standby.
+
+`periods` makes the saved on/off times directly readable without converting slot
+indexes in dashboard templates. Each period includes its `start` and excludes its
+`end`. Boundaries are always whole or half hours, formatted with leading zeros.
+The periods cover the full day without gaps or overlaps, including off periods;
+the final period ends at `24:00`, not `00:00`. Equal values are merged only when
+adjacent, never across midnight or across another mode. Times are wall-clock
+labels in `timezone`, not UTC timestamps, including on DST transition days.
+
+Modes are `off`, `economy`, `comfort` in automatic mode and `off`, `power_1`
+through `power_5` in manual mode. `chrono_active` remains independent: when chrono
+is disabled, both `slots` and `periods` still describe the saved schedule.
+
+For example, a day starting with `[0, 0, 1, 1, 2, 2]` and off for the remaining
+42 slots exposes:
+
+```json
+[
+  {"start": "00:00", "end": "01:00", "mode": "off"},
+  {"start": "01:00", "end": "02:00", "mode": "economy"},
+  {"start": "02:00", "end": "03:00", "mode": "comfort"},
+  {"start": "03:00", "end": "24:00", "mode": "off"}
+]
+```
+
+Example template listing the saved time ranges (replace the entity ID with yours):
+
+```jinja2
+{% for period in state_attr('sensor.edilkamin_stove_daily_schedule', 'periods') or [] %}
+  {{ period.start }}–{{ period.end }}: {{ period.mode }}
+{% endfor %}
+```
+
+The raw `slots` attribute remains available. Example current-slot template:
+
+```jinja2
+{% set slots = state_attr('sensor.edilkamin_stove_daily_schedule', 'slots') %}
+{% if has_value('sensor.edilkamin_stove_daily_schedule') and slots is not none %}
+  {{ slots[now().hour * 2 + now().minute // 30] }}
+{% else %}
+  unavailable
+{% endif %}
+```
+
 ### Switches
 
 | Name    | Description |
@@ -101,6 +176,8 @@ not be mixed with lifetime hours, and their reset semantics need separate valida
 
 
 ## Installation
+
+Requires Home Assistant 2026.3.0 or later.
 
 Click on this button:
 
@@ -172,10 +249,13 @@ uncertain. This is **an estimate, not a fuel meter**.
   overwrite the replacement instance. Back up HA storage along with config.
 - Restarts, reloads and ordinary API/HA downtime with **unchanged enabled
   settings** retain baselines and count recovered increments exactly once.
-  Store errors fail the coordinator update rather than publish unsaved totals;
-  a subsequent successful update can retry. Corrupt or unreadable estimate
-  storage is preserved and isolated: the stove integration continues without
-  the estimate. Restore a backup and reload the entry to resume it; disabling
+  Ordinary write or verification errors fail the coordinator update rather than
+  publish unsaved totals, temporarily affecting other coordinator entities too;
+  a subsequent successful update can retry. Corrupt, unreadable or externally
+  changed estimate storage is preserved and isolated: the stove integration
+  continues without the estimate. The external-change check is not atomic with
+  the write and cannot prevent a concurrent external edit from racing it.
+  Restore a backup and reload the entry to resume it; disabling
   the estimate remains possible without overwriting the damaged file. Abrupt
   OS/storage failure can still require restoring a backup; this is not a
   filesystem durability guarantee.
@@ -236,7 +316,7 @@ mode: single
 
 ```
 
-## Send notification whe the tank has been refill
+### Send notification whe the tank has been refill
 
 ```yaml
 alias: Tank full
@@ -254,6 +334,222 @@ actions:
       title: 🔥 Pellet stove 🔥
 mode: single
 ```
+
+### Cleaning reminder after N ignitions
+
+Pellet stoves need their burn pot cleaned every few ignitions. The integration exposes a "Power ons" sensor that counts every ignition, so Home Assistant can remind you when it's time and reset the count once you've done it.
+
+How it works:
+
+1. Each ignition bumps the stove's "Power ons" counter.
+2. A template sensor computes ignitions since the last cleaning.
+3. When that number reaches your threshold, every phone you list gets a notification with a "Nettoyé ✅" (cleaned) button.
+4. Pressing that button, or a button on your dashboard, stores the current counter as the new starting point. The count goes back to 0.
+
+If you ignore the reminder, it comes back at each ignition with the updated count until you confirm. The stove itself is never touched.
+
+The entity names and notification texts below are in French because that's how I run it at home. Rename them freely, just keep the entity IDs consistent across the sensor, the automation and the cards.
+
+#### What you need
+
+- This integration, with the "Power ons" sensor enabled. Find its entity ID under Settings > Devices & services > Entities, search "Power ons". Below it is `sensor.power_ons`. Replace it if yours differs.
+- The Home Assistant Companion app on each phone that should get the reminder. Each phone has a notify action named `notify.mobile_app_<device_name>`. Check Developer tools > Actions to find yours.
+- Mushroom cards (HACS) for the dashboard part. Optional.
+
+#### 1. Create the helpers
+
+Settings > Devices & services > Helpers > Create helper.
+
+| Type | Name | Settings |
+|---|---|---|
+| Number | `Pellet allumages dernier nettoyage` | Min 0, max 1000000, step 1, display mode "Input field" |
+| Number | `Pellet seuil nettoyage` | Min 1, max 50, step 1, unit `allumages`, display mode "Slider" |
+| Button | `Pellet nettoyage fait` | Icon `mdi:broom` |
+
+The first number stores the ignition count at the last cleaning, the second is the reminder threshold, and the button confirms a cleaning from the dashboard.
+
+Leave "Initial value" empty on both numbers. With an initial value set, Home Assistant resets the helper to that value on every restart and you lose your count.
+
+Then set the two numbers once, from the entity dialog or Developer tools > Actions with `input_number.set_value`:
+
+- `input_number.pellet_seuil_nettoyage` to your threshold. I use 4.
+- `input_number.pellet_allumages_dernier_nettoyage` to the current value of `sensor.power_ons`, right after you clean the stove.
+
+#### 2. Create the "ignitions since cleaning" sensor
+
+Helpers > Create helper > Template > Template a sensor.
+
+- Name: `Pellet allumages depuis nettoyage`
+- State template:
+
+  ```jinja
+  {{ [ (states('sensor.power_ons') | int(0)) - (states('input_number.pellet_allumages_dernier_nettoyage') | int(0)), 0 ] | max }}
+  ```
+
+- Unit of measurement: `allumages`
+- State class: Measurement
+- Advanced options > Availability template:
+
+  ```jinja
+  {{ has_value('sensor.power_ons') and has_value('input_number.pellet_allumages_dernier_nettoyage') }}
+  ```
+
+This gives `sensor.pellet_allumages_depuis_nettoyage`. The `max` with 0 keeps it from going negative if someone types a wrong value in the helper.
+
+#### 3. Create the automation
+
+Settings > Automations > Create automation > three dots > Edit in YAML, then paste this. Replace the two `notify.mobile_app_...` actions with your own phones, and add or remove blocks to match how many phones you have.
+
+```yaml
+alias: "Pellet : rappel nettoyage"
+description: >-
+  Reminds you to clean the stove when sensor.pellet_allumages_depuis_nettoyage
+  reaches input_number.pellet_seuil_nettoyage. Confirm with the notification
+  button or input_button.pellet_nettoyage_fait.
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: sensor.pellet_allumages_depuis_nettoyage
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown]
+    id: allumage
+  - trigger: event
+    event_type: mobile_app_notification_action
+    event_data:
+      action: PELLET_NETTOYE
+    id: confirme_notification
+  - trigger: button.pressed
+    target:
+      entity_id: input_button.pellet_nettoyage_fait
+    id: confirme_bouton
+conditions: []
+actions:
+  - choose:
+      - alias: "New ignition: remind if the threshold is reached"
+        conditions:
+          - condition: trigger
+            id: allumage
+          - condition: not
+            conditions:
+              - condition: numeric_state
+                entity_id: sensor.pellet_allumages_depuis_nettoyage
+                below: input_number.pellet_seuil_nettoyage
+        sequence:
+          - variables:
+              message: >-
+                {{ states('sensor.pellet_allumages_depuis_nettoyage') }}
+                allumages depuis le dernier nettoyage, pense à nettoyer le poêle.
+          - action: notify.mobile_app_phone_one
+            data:
+              title: "🔥 Pellet 🔥"
+              message: "{{ message }}"
+              data:
+                tag: pellet_nettoyage
+                actions:
+                  - action: PELLET_NETTOYE
+                    title: "Nettoyé ✅"
+          - action: notify.mobile_app_phone_two
+            data:
+              title: "🔥 Pellet 🔥"
+              message: "{{ message }}"
+              data:
+                tag: pellet_nettoyage
+                actions:
+                  - action: PELLET_NETTOYE
+                    title: "Nettoyé ✅"
+      - alias: "Cleaning confirmed: reset the count"
+        conditions:
+          - condition: trigger
+            id:
+              - confirme_notification
+              - confirme_bouton
+        sequence:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.pellet_allumages_dernier_nettoyage
+            data:
+              value: "{{ states('sensor.power_ons') | int(0) }}"
+          - action: notify.mobile_app_phone_one
+            data:
+              title: "🔥 Pellet 🔥"
+              message: "Nettoyage noté, merci ! Le décompte repart de zéro."
+              data:
+                tag: pellet_nettoyage
+          - action: notify.mobile_app_phone_two
+            data:
+              title: "🔥 Pellet 🔥"
+              message: "Nettoyage noté, merci ! Le décompte repart de zéro."
+              data:
+                tag: pellet_nettoyage
+```
+
+A few details worth knowing:
+
+- The automation triggers on the template sensor, not on `sensor.power_ons`. Triggering on the raw counter can run before the template sensor has updated, so the check would read the old value.
+- `not_from` and `not_to` skip changes to or from `unavailable`. The cloud connection drops now and then, and without them a reconnect would fire a reminder.
+- The numeric state condition reads "not below the threshold", which means "greater than or equal". `above` would mean strictly greater.
+- Both notifications share the `tag` `pellet_nettoyage`. The confirmation replaces the reminder on the phone instead of piling up.
+- `button.pressed` on an `input_button` needs Home Assistant 2026.9 or later. On older versions, use a state trigger on `input_button.pellet_nettoyage_fait` instead.
+- Each trigger has its own ID, and the confirmation branch lists both. Since 2026.10 the automation editor warns when two triggers share an ID.
+- `mode: queued` so a confirmation pressed while a reminder is still being sent isn't dropped.
+
+#### 4. Dashboard cards (optional)
+
+Three Mushroom cards in a row. Add them to any view.
+
+```yaml
+type: horizontal-stack
+cards:
+  - type: custom:mushroom-template-card
+    entity: sensor.pellet_allumages_depuis_nettoyage
+    primary: Depuis nettoyage
+    secondary: >-
+      {{ states('sensor.pellet_allumages_depuis_nettoyage') }} /
+      {{ states('input_number.pellet_seuil_nettoyage') | int(0) }} allumages
+    icon: mdi:fire-circle
+    color: >-
+      {% set n = states('sensor.pellet_allumages_depuis_nettoyage') | int(0) %}
+      {% set s = states('input_number.pellet_seuil_nettoyage') | int(4) %}
+      {% if n >= s %}red{% elif n >= s - 1 %}orange{% else %}green{% endif %}
+    vertical: true
+    tap_action:
+      action: more-info
+  - type: custom:mushroom-template-card
+    entity: input_button.pellet_nettoyage_fait
+    primary: Nettoyage fait
+    secondary: Remettre à zéro
+    icon: mdi:broom
+    color: blue
+    vertical: true
+    tap_action:
+      action: perform-action
+      perform_action: input_button.press
+      target:
+        entity_id: input_button.pellet_nettoyage_fait
+      confirmation:
+        text: Confirmer que le poêle a été nettoyé ?
+    hold_action:
+      action: more-info
+  - type: custom:mushroom-entity-card
+    entity: input_number.pellet_seuil_nettoyage
+    name: Seuil rappel
+    icon: mdi:counter
+    icon_color: grey
+    layout: vertical
+    secondary_info: state
+    tap_action:
+      action: more-info
+```
+
+The first card shows ignitions since cleaning against the threshold. It turns green, then orange one ignition before the threshold, then red. The second card resets the count and asks for confirmation so a stray tap doesn't reset it. The third adjusts the threshold.
+
+#### Testing it
+
+Set the threshold to 1 from the "Seuil rappel" card. The next ignition sends the reminder. Press "Nettoyé ✅" on the phone and check that "Depuis nettoyage" drops to 0. Put the threshold back afterwards.
+
+#### Removing it
+
+Delete the automation, the template sensor, the three helpers and the cards. Nothing else depends on them.
 
 ## Tested device
 
@@ -281,5 +577,4 @@ mode: single
 - Linting/formatting uses Ruff (replacing flake8 and isort). Basic commands:
   - Lint: `uv run ruff check .`
   - Format (optional): `uv run ruff format .`
-
 
