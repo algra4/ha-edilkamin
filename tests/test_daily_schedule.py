@@ -170,9 +170,10 @@ def test_read_only_and_no_extra_requests(coordinator):
 
 
 def test_setup_registers_sensor(coordinator):
-    hass = Mock(data={"edilkamin": {"coordinator": coordinator}})
+    entry = Mock(entry_id="test-entry")
+    hass = Mock(data={"edilkamin": {"coordinators": {entry.entry_id: coordinator}}})
     add_entities = Mock()
-    asyncio.run(async_setup_entry(hass, Mock(), add_entities))
+    asyncio.run(async_setup_entry(hass, entry, add_entities))
     assert (
         sum(
             isinstance(entity, EdilkaminDailyScheduleSensor)

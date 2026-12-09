@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.14.2"
 
 [[package]]
@@ -882,6 +882,7 @@ dev = [
     { name = "pytest-aiohttp" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "voluptuous-serialize" },
 ]
 test = [
     { name = "pre-commit-uv" },
@@ -890,6 +891,7 @@ test = [
     { name = "pytest-aiohttp" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "voluptuous-serialize" },
 ]
 
 [package.metadata]
@@ -907,6 +909,7 @@ dev = [
     { name = "pytest-aiohttp", specifier = "==1.1.0" },
     { name = "pytest-cov", specifier = "==7.0.0" },
     { name = "ruff", specifier = "==0.13.3" },
+    { name = "voluptuous-serialize", specifier = ">=2.6.0" },
 ]
 test = [
     { name = "pre-commit-uv", specifier = ">=4.1.5" },
@@ -915,6 +918,7 @@ test = [
     { name = "pytest-aiohttp", specifier = "==1.1.0" },
     { name = "pytest-cov", specifier = "==7.0.0" },
     { name = "ruff", specifier = "==0.13.3" },
+    { name = "voluptuous-serialize", specifier = ">=2.6.0" },
 ]
 
 [[package]]

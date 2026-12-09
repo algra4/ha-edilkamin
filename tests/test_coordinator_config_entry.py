@@ -25,6 +25,7 @@ def test_setup_passes_its_entry_to_coordinator(monkeypatch):
     hass.config_entries.async_forward_entry_setups = AsyncMock()
     entry = Mock(spec=ConfigEntry)
     entry.entry_id = "test-entry"
+    entry.options = {}
     entry.data = {
         "username": "user",
         "password": "unused",
@@ -32,7 +33,9 @@ def test_setup_passes_its_entry_to_coordinator(monkeypatch):
     }
     coordinator = Mock(async_refresh=AsyncMock())
     factory = Mock(return_value=coordinator)
+    estimate = Mock(async_load=AsyncMock())
     monkeypatch.setattr(integration, "EdilkaminCoordinator", factory)
+    monkeypatch.setattr(integration, "PelletEstimate", Mock(return_value=estimate))
     monkeypatch.setattr(integration, "EdilkaminAsyncApi", Mock())
     monkeypatch.setattr(integration, "register_device", Mock())
 
@@ -40,4 +43,6 @@ def test_setup_passes_its_entry_to_coordinator(monkeypatch):
     factory.assert_called_once_with(
         hass, "user", "unused", "00:11:22:33:44:55", config_entry=entry
     )
+    estimate.async_load.assert_awaited_once_with({})
+    assert coordinator.pellet is estimate
     coordinator.async_refresh.assert_awaited_once()

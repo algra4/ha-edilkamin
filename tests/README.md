@@ -30,10 +30,9 @@ Install all dependencies declared in pyproject.toml, the dev dependency-group is
 uv sync
 ```
 
-CI tests the minimum supported Home Assistant version, 2026.3.0, and the
-latest stable version, 2026.10.4, on Python 3.14. It installs the `test`
-dependency group together with the selected HA version instead of syncing the
-default `dev` group, which pins HA 2026.3.0.
+CI tests Home Assistant 2026.3.0, 2026.10.4 and 2026.11.3 on Python 3.14.
+It installs the `test` dependency group with the selected HA version rather
+than syncing the default `dev` group, which pins HA 2026.3.0.
 
 ## Running Tests
 
