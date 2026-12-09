@@ -5,6 +5,7 @@ import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from homeassistant import loader
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.config_entries import ConfigEntries
 from homeassistant.core import HomeAssistant
@@ -33,10 +34,15 @@ from custom_components.edilkamin.coordinator import EdilkaminCoordinator
 async def ha(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     frame.async_setup(hass)
+    loader.async_setup(hass)
     hass.config_entries = ConfigEntries(hass, {})
+    # Entity registry loading waits for both config entries and devices.
+    await hass.config_entries.async_initialize()
     await area_registry.async_load(hass)
-    await entity_registry.async_load(hass)
+    if hasattr(device_registry, "async_setup"):
+        device_registry.async_setup(hass)
     await device_registry.async_load(hass)
+    await entity_registry.async_load(hass)
     yield hass
     await hass.async_stop()
 
